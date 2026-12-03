@@ -210,8 +210,15 @@ public struct JourneyPlanner: Sendable {
             var later = request
             later.departAt = latest.addingTimeInterval(1)
 
+            let kept = result.journeys
             let added = plan(later).journeys
                 .filter { !$0.isWalkOnly && !seen.contains($0.id) }
+                // Each round only sees its own trains, so it can offer something an
+                // option already listed beats outright: you leave earlier and get
+                // there no sooner. Not worth a row.
+                .filter { candidate in
+                    !kept.contains { $0.isNoWorseAndLeavesNoEarlier(than: candidate) }
+                }
                 .map { journey -> Journey in
                     var rebased = journey
                     rebased.urgency.slack = journey.urgency.leaveBy.timeIntervalSince(request.departAt)
@@ -450,7 +457,15 @@ public struct JourneyPlanner: Sendable {
             // Never re-board the trip we just stepped off.
             if let last = rides.last, last.trip.id == trip.id { continue }
 
-            for index in (boardIndex + 1)..<pattern.stops.count {
+            // Never ride back through somewhere the journey has already been.
+            // Riding away from the destination and doubling back on the same line
+            // passes the very platform you started from, so waiting there for the
+            // same train arrives at the same moment with one ride fewer and no
+            // backwards leg. An express that skips that station never lists it,
+            // so going back one stop to catch an overtaking express still counts.
+            let stopLimit = firstRevisit(on: pattern, after: boardIndex, visitedBy: rides) ?? pattern.stops.count
+
+            for index in (boardIndex + 1)..<stopLimit {
                 let stop = pattern.stops[index]
                 let arrival = trip.departure(atOffset: stop.arrivalOffset)
 
@@ -509,6 +524,29 @@ public struct JourneyPlanner: Sendable {
                 rides.removeLast()
             }
         }
+    }
+
+    /// The first stop past `boardIndex` at which `pattern` would bring the rider
+    /// back to a station an earlier ride already took them to — a station they
+    /// could have stayed at and boarded this same train from instead.
+    ///
+    /// Only stations where they could actually have done that count: the earlier
+    /// ride must let them off there (or they boarded there), and this train must
+    /// let them on.
+    private func firstRevisit(on pattern: ServicePattern, after boardIndex: Int, visitedBy rides: [PartialRide]) -> Int? {
+        guard !rides.isEmpty else { return nil }
+        var visited = Set<StationID>()
+        for ride in rides {
+            visited.insert(ride.board)
+            for station in ride.stations.dropFirst() where ride.pattern.allowsAlighting(at: station) {
+                visited.insert(station)
+            }
+        }
+        for index in (boardIndex + 1)..<pattern.stops.count {
+            let stop = pattern.stops[index]
+            if stop.allowsBoarding, visited.contains(stop.station) { return index }
+        }
+        return nil
     }
 
     // MARK: - Assembly

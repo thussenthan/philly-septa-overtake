@@ -486,6 +486,38 @@ final class SEPTANetworkTests: XCTestCase {
         }
     }
 
+    /// Girard to Erie: riding the local south to Spring Garden and changing to a
+    /// northbound train rides straight back through Girard. Waiting at Girard for
+    /// that northbound train is the same arrival without the detour, so neither
+    /// the plan nor the home screen's topped-up list may offer it.
+    func testNeverRidesBackThroughTheStationYouStartedFrom() {
+        for minute in stride(from: 0, to: 60, by: 5) {
+            let plan = planner.plan(PlanRequest(
+                origin: .station("girard"),
+                destination: .station("erie"),
+                departAt: weekday(21, minute)
+            ), atLeast: 3)
+            XCTAssertFalse(plan.journeys.isEmpty)
+            for journey in plan.journeys {
+                var visited: [StationID] = []
+                for ride in journey.rides {
+                    let pattern = network.pattern(ride.patternID)
+                    let stops = pattern?.stops.map(\.station) ?? []
+                    guard let b = stops.firstIndex(of: ride.boardStation),
+                          let a = stops.firstIndex(of: ride.alightStation) else { continue }
+                    let passed = Array(stops[b...a])
+                    for station in passed.dropFirst() {
+                        XCTAssertFalse(visited.contains(station), "21:\(minute) doubled back through \(station): \(journey.trace)")
+                    }
+                    visited += passed
+                }
+                for ride in journey.rides where ride.lineID == "B" {
+                    XCTAssertEqual(ride.direction, .northbound, journey.trace)
+                }
+            }
+        }
+    }
+
     /// The same two trains, changed at a different station, is one option — not
     /// one per station where the change happens to be possible.
     func testSameTrainsAreNotOfferedOncePerPossibleTransferPoint() {

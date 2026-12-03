@@ -391,6 +391,17 @@ public struct Journey: Identifiable, Sendable, Hashable {
     }
 
     public var transferCount: Int { max(0, rides.count - 1) }
+
+    /// True when `other` asks the rider to leave earlier for an arrival no sooner,
+    /// with no fewer changes and no less walking — nothing it offers that this
+    /// one doesn't. Sub-minute differences are noise and don't count either way.
+    public func isNoWorseAndLeavesNoEarlier(than other: Journey) -> Bool {
+        id != other.id
+            && arrivalTime <= other.arrivalTime.addingTimeInterval(59)
+            && urgency.leaveBy >= other.urgency.leaveBy.addingTimeInterval(-59)
+            && transferCount <= other.transferCount
+            && walkingTime <= other.walkingTime + 60
+    }
     public var isWalkOnly: Bool { rides.isEmpty }
 
     /// True when the rider is already at the boarding station: there is a train but
